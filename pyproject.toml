@@ -19,6 +19,7 @@ dependencies = [
     "langchain-mcp-adapters>=0.3",
     "mcp>=1.30,<2",
     "langfuse>=3",
+    "gradio>=5",
 ]
 
 [project.optional-dependencies]

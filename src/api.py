@@ -16,6 +16,7 @@ from src.config import settings
 from src.contracts import BriefRequest, BriefResponse, error_body
 from src.service import RateLimiter, ServiceError, get_service
 from src.tracing import new_trace_id
+from src.ui import mount_ui
 
 limiter = RateLimiter(settings.rate_limit_per_min)
 GUARDED = ("/v1/briefs", "/a2a")
@@ -129,3 +130,4 @@ async def _resolve_service():
 
 
 mount_a2a(app, _resolve_service)
+mount_ui(app)

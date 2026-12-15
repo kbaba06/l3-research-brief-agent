@@ -74,6 +74,13 @@ python -m src.cli serve --port 8000                         # the API, on 127.0.
 Exit codes: 0 ok, 1 service error, 2 invalid input. Errors print as
 `code: message (trace_id=...)` on stderr.
 
+### Web UI
+
+With the server running, open http://127.0.0.1:8000/ui: a chat page that asks for one of your
+`API_KEYS` (and an optional session id), then shows each brief with its verified flag, tokens,
+cost and trace id. It calls `POST /v1/briefs` through the app itself, so auth, rate limits,
+sessions and errors are the API's own.
+
 ### REST API
 
 ```bash
