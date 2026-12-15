@@ -40,6 +40,26 @@ def log_event(record: dict) -> dict:
     return record
 
 
+def langfuse_config(session_id: str, caller: str, trace_id: str) -> dict:
+    """Langfuse callback + metadata for the run config; {} unless both keys are set."""
+    if not (settings.langfuse_public_key and settings.langfuse_secret_key):
+        return {}
+    from langfuse import Langfuse
+    from langfuse.langchain import CallbackHandler
+
+    Langfuse(public_key=settings.langfuse_public_key, secret_key=settings.langfuse_secret_key,
+             base_url=settings.langfuse_host)  # idempotent: returns the shared client
+    return {"callbacks": [CallbackHandler()],
+            "metadata": {"langfuse_session_id": session_id, "langfuse_user_id": caller,
+                         "langfuse_tags": ["l3"], "trace_id": trace_id}}
+
+
+def langfuse_flush() -> None:
+    if settings.langfuse_public_key and settings.langfuse_secret_key:
+        from langfuse import get_client
+        get_client().flush()
+
+
 class TraceHandler(AsyncCallbackHandler):
     def __init__(self, trace_id: str, session_id: str, caller: str):
         self.trace_id, self.session_id, self.caller = trace_id, session_id, caller

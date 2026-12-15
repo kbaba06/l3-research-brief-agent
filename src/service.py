@@ -20,7 +20,14 @@ from src.agents import (
 )
 from src.config import settings
 from src.contracts import Brief, BriefRequest, BriefResponse, Usage, render_markdown
-from src.tracing import LOG_CONTEXT, TraceHandler, log_event, new_trace_id
+from src.tracing import (
+    LOG_CONTEXT,
+    TraceHandler,
+    langfuse_config,
+    langfuse_flush,
+    log_event,
+    new_trace_id,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -109,6 +116,7 @@ class Service:
         self._stack = stack
 
     async def close(self) -> None:
+        langfuse_flush()  # ponytail: no-op unless Langfuse is configured
         if self._stack:
             stack, self._stack = self._stack, None
             await stack.aclose()
@@ -130,8 +138,10 @@ class Service:
             # Same answer as an unknown session: never reveal that it exists.
             raise ServiceError("not_found", 404, "Session not found.", trace_id)
         handler = TraceHandler(trace_id, session_id, caller)
-        config = {"recursion_limit": graph_mod.RECURSION_LIMIT, "callbacks": [handler],
-                  "configurable": {"thread_id": session_id}}
+        lf = langfuse_config(session_id, caller, trace_id)
+        config = {"recursion_limit": graph_mod.RECURSION_LIMIT,
+                  "callbacks": [handler, *lf.get("callbacks", [])],
+                  "configurable": {"thread_id": session_id}, "metadata": lf.get("metadata", {})}
         start, status, error = time.perf_counter(), "ok", None
         try:
             state = await asyncio.wait_for(

@@ -24,6 +24,11 @@ class Settings(BaseSettings):
 
     tavily_api_key: str = ""
 
+    # Optional Langfuse tracing (on only when both keys are set)
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
+
     chunk_size: int = 300  # words
     chunk_overlap: int = 50
     top_k: int = 6
