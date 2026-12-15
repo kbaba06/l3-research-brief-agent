@@ -1,15 +1,19 @@
 """FastAPI app: REST + A2A, bearer auth, rate limits, one error shape."""
 
+import asyncio
 import hashlib
 import inspect
 import math
+import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from src import kb
 from src import service as svc
 from src.a2a_server import mount_a2a
 from src.config import settings
@@ -117,6 +121,56 @@ async def _validation_error(request: Request, e: RequestValidationError):
 async def create_brief(req: BriefRequest, request: Request, key: str = Depends(caller),
                        service: svc.Service = Depends(get_service)):
     return await service.run_brief(req, key, request.state.trace_id)
+
+
+def _bearer(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
+
+@app.post("/v1/ingest")
+async def ingest_pdf(request: Request, filename: str = "upload.pdf"):
+    """Operator action: the raw PDF is the request body. Admin keys only (ADMIN_KEYS)."""
+    tid = request.state.trace_id
+    token = _bearer(request)
+    if token not in settings.admin_key_set:
+        if token in settings.api_key_set:
+            return _err("forbidden", 403, "This key may not ingest filings.", tid)
+        return _err("unauthorized", 401, "Missing or unknown API key.", tid)
+    name = Path(filename).name
+    if not name.lower().endswith(".pdf"):
+        return _err("invalid_request", 422, "Only PDF files are supported.", tid)
+    key = hash_key(token)
+    retry = limiter.check(key)
+    if retry is not None:
+        return _err("rate_limited", 429, "Rate limit exceeded.", tid,
+                    {"Retry-After": str(max(1, math.ceil(retry)))})
+    if not limiter.acquire(key):
+        return _err("rate_limited", 429, "One request at a time per key.", tid,
+                    {"Retry-After": "1"})
+    try:
+        too_big = _err("invalid_request", 413, "PDF too large.", tid)
+        try:
+            if int(request.headers.get("content-length") or 0) > settings.max_upload_bytes:
+                return too_big
+        except ValueError:
+            return _err("invalid_request", 422, "Invalid Content-Length header.", tid)
+        with tempfile.TemporaryDirectory() as tmp:
+            path, size = Path(tmp) / name, 0
+            with path.open("wb") as f:
+                async for chunk in request.stream():  # abort as soon as the cap is passed
+                    size += len(chunk)
+                    if size > settings.max_upload_bytes:
+                        return too_big
+                    f.write(chunk)
+            try:  # ponytail: no timeout; large PDFs can take minutes (add one if it hangs)
+                return await asyncio.to_thread(kb.ingest, path)
+            except kb.AlreadyIngestedError as e:
+                return _err("already_ingested", 409, str(e), tid)
+            except ValueError as e:
+                return _err("invalid_request", 422, str(e), tid)
+    finally:
+        limiter.release(key)
 
 
 @app.get("/v1/health")

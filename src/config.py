@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     request_timeout_s: int = 180
     max_request_chars: int = 2000
     max_body_bytes: int = 16384
+    admin_keys: str = ""  # comma-separated; only these may POST /v1/ingest
+    max_upload_bytes: int = 26_214_400  # 25 MB PDF
 
     # Agent limits
     max_delegations: int = 8
@@ -53,6 +55,10 @@ class Settings(BaseSettings):
     @property
     def api_key_set(self) -> set[str]:
         return {k.strip() for k in self.api_keys.split(",") if k.strip()}
+
+    @property
+    def admin_key_set(self) -> set[str]:
+        return {k.strip() for k in self.admin_keys.split(",") if k.strip()}
 
     # Absolute, so the MCP server finds .env from any cwd (e.g. mounted by another project)
     model_config = {

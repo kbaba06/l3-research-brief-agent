@@ -46,6 +46,8 @@ cp .env.example .env   # then fill in your keys
 | `QDRANT_COLLECTION_NAME` | no | `filings_l3` | L3's own collection |
 | `TAVILY_API_KEY` | no | | Without it, web research is unavailable |
 | `API_KEYS` | for the API | empty | Comma-separated bearer keys; none set = every API call is 401 |
+| `ADMIN_KEYS` | no | empty | Comma-separated keys allowed to ingest PDFs over HTTP (`POST /v1/ingest`, the UI's upload tab). Empty = ingest only through the CLI |
+| `MAX_UPLOAD_BYTES` | no | `26214400` | Largest PDF the ingest route accepts (25 MB) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | no | | Both set = also send traces to Langfuse |
 | `LANGFUSE_HOST` | no | `https://cloud.langfuse.com` | Other Langfuse region or self-hosted URL |
 | `GROQ_MODEL` / `JUDGE_MODEL` | no | `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` | Agent model / verify and judge model (keep a different family) |
@@ -76,10 +78,17 @@ Exit codes: 0 ok, 1 service error, 2 invalid input. Errors print as
 
 ### Web UI
 
-With the server running, open http://127.0.0.1:8000/ui: a chat page that asks for one of your
-`API_KEYS` (and an optional session id), then shows each brief with its verified flag, tokens,
-cost and trace id. It calls `POST /v1/briefs` through the app itself, so auth, rate limits,
-sessions and errors are the API's own.
+With the server running, open http://127.0.0.1:8000/ui. It has two tabs:
+
+- **Chat:** asks for one of your `API_KEYS` (and an optional session id), then shows each brief
+  with its verified flag, tokens, cost and trace id.
+- **Ingest 10-K:** upload a Form 10-K PDF and click Ingest. It needs one of the `ADMIN_KEYS`; an
+  ordinary API key gets a 403. It shows the same messages as the CLI (already ingested, not a
+  10-K).
+
+The page calls the API through the app itself, so auth, rate limits, sessions and errors are the
+API's own. Ingest over HTTP is `POST /v1/ingest?filename=apple10k.pdf` with the raw PDF as the
+body and `Authorization: Bearer <admin key>`; it returns `{file, company, pages, chunks}`.
 
 ### REST API
 
@@ -115,14 +124,16 @@ Every path returns `{"error": {"code", "message", "trace_id"}}` and never a stac
 | HTTP | `code` | When |
 |---|---|---|
 | 401 | `unauthorized` | Missing or unknown API key |
+| 403 | `forbidden` | A valid API key that is not in `ADMIN_KEYS` used `/v1/ingest` |
 | 404 | `not_found` | Unknown path or session (also for a session owned by another key, on purpose) |
 | 413 / 422 | `invalid_request` | Body over 16 KB; empty or over-long request, bad `session_id`, bad JSON; wrong method (405) |
+| 409 | `already_ingested` | `/v1/ingest` got a PDF that is already in the collection |
 | 429 | `rate_limited` | Over the rate limit, or a second request in flight; `Retry-After` set |
 | 500 | `internal` | Unexpected failure |
 | 502 | `upstream_error` | Groq, Tavily, Qdrant, MCP or an agent limit failed |
 | 504 | `timeout` | Over `REQUEST_TIMEOUT_S`; the session stays usable |
 
-The CLI adds `already_ingested` (exit 1) for `ingest`. A2A carries the error body as a data part;
+The CLI reports `already_ingested` with exit 1. A2A carries the error body as a data part;
 malformed A2A JSON gets the SDK's JSON-RPC `-32700` error instead.
 
 ## Data handling and security
@@ -132,7 +143,7 @@ malformed A2A JSON gets the SDK's JSON-RPC `-32700` error instead.
 | Traces | `logs/<date>.jsonl` | One line per model call, tool call, verify pass and request: ids, hashed caller, request text and tool args (truncated to 500 chars), tokens, cost, latency, status |
 | Sessions | `data/sessions.db` | Outer-graph checkpoints (lead messages, findings ledger, briefs) and session owners; no raw passages |
 | Langfuse (optional) | Langfuse Cloud or your host | Only if the Langfuse keys are set: full prompts, tool inputs/outputs (filing passages, web text) and outputs, tagged with session id and hashed caller |
-| Knowledge base | Qdrant Cloud | Chunks and embeddings of the ingested 10-Ks |
+| Knowledge base | Qdrant Cloud | Chunks and embeddings of the ingested 10-Ks. Written by the CLI or by an admin key through `/v1/ingest` (the PDF is kept only in a temp folder during ingest) |
 
 Nothing is rotated or deleted automatically. Do not send secrets or personal data in requests.
 Text sent to Groq, Jina and Tavily leaves the machine; filings are public documents.
